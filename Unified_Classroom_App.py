@@ -11,6 +11,9 @@ face_detection = mp_face.FaceDetection(min_detection_confidence=0.6)
 cap = cv2.VideoCapture(0)
 cooldown_timer = 0
 COOLDOWN_DELAY = 1.0
+HAND_GONE_DELAY = 0.5  # Out of view this long counts as lowered
+hand_is_up = False  # One raise = one press: stays True until the hand comes down
+hand_last_seen = 0
 
 print("🚀 Unified Classroom Switcher App Active!")
 
@@ -46,9 +49,17 @@ while cap.isOpened():
             cv2.circle(frame, (int(wrist_landmark.x * w), int(wrist_y)), 8, (0, 0, 255), -1)
 
     current_time = time.time()
+    if wrist_y is not None:
+        hand_last_seen = current_time
+    elif current_time - hand_last_seen > HAND_GONE_DELAY:
+        hand_is_up = False
+
     if nose_y is not None and wrist_y is not None:
-        if wrist_y < nose_y:
+        if wrist_y >= nose_y:
+            hand_is_up = False
+        elif not hand_is_up:
             if current_time > cooldown_timer:
+                hand_is_up = True
                 print("🎯 AI Confirmed: Hand Raised Above Nose Level!")
                 pyautogui.press('space')
                 cooldown_timer = current_time + COOLDOWN_DELAY

@@ -1,20 +1,30 @@
-{\rtf1\ansi\ansicpg1252\cocoartf2870
-\cocoatextscaling0\cocoaplatform0{\fonttbl\f0\fswiss\fcharset0 Helvetica;}
-{\colortbl;\red255\green255\blue255;}
-{\*\expandedcolortbl;;}
-\margl1440\margr1440\vieww11520\viewh8400\viewkind0
-\pard\tx720\tx1440\tx2160\tx2880\tx3600\tx4320\tx5040\tx5760\tx6480\tx7200\tx7920\tx8640\pardirnatural\partightenfactor0
+# Switch Keyboard and Classroom App
 
-\f0\fs24 \cf0 # Code-A-Difference: Unified Classroom App\
-\
-An assistive technology tool designed to help students interact with classroom software using simple, AI-powered hand gestures.\
-\
-## How It Works\
-The app uses a Mac's webcam to track user movements in real-time:\
-* **Face Tracking:** Automatically establishes a "Trigger Line" right at nose level.\
-* **Hand Tracking:** Tracks the student's wrist position.\
-* **The Action:** When the student raises their hand so their wrist goes above their nose line, the app simulates a **Spacebar** keypress to trigger switch-accessible software or classroom games.\
-\
-## Repository Contents\
-* `Unified_Classroom_App.py`: The core Python script utilizing OpenCV and MediaPipe.\
-* `Unified_Classroom_App.spec`: The configuration blueprint used to bundle the script into a standalone Mac application.}
+Two tools for people who cannot use an ordinary keyboard.
+
+## 1. On-screen keyboard
+
+`Accessible_Hybrid_Keyboard_Patched.html` opens in any modern browser. There is nothing to install.
+
+* **Switch Scanning:** press one switch (the Space key) to start. Rows light up one after another. Press to choose a row, then press again when the key you want is lit.
+* **Direct Manual Click:** click, tap, or use Tab and Enter on any key.
+* **Dwell Hover Click:** rest the pointer on a key to type it.
+
+It also suggests words, reads your text aloud and copies it.
+
+## 2. Classroom app (webcam)
+
+`Unified_Classroom_App.py` uses the webcam. It draws a "Trigger Line" at nose level and follows the student's wrist. When the wrist goes above the line, the app presses the **Space** key once. Lower the hand, or move it out of view, before the next press.
+
+The key press goes to whichever window is in front, so open the keyboard or game first and click it.
+
+To run it, install Python and these packages:
+
+```
+pip install opencv-python mediapipe pyautogui
+python Unified_Classroom_App.py
+```
+
+Press **Q** in the camera window to stop. On a Mac, allow Camera and Accessibility access when asked.
+
+`Unified_Classroom_App.spec` is the PyInstaller file used to build a Mac app from the script.

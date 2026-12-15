@@ -292,24 +292,68 @@
         input[type="range"] {
             width: 130px;
         }
+
+        button.key, button.predict-box {
+            border: 0;
+            padding: 0;
+            min-width: 0;
+            font-family: inherit;
+        }
+
+        .row-scan-highlight {
+            outline: 5px solid #a04000;
+            background-color: #fdebd0;
+        }
+
+        button:focus-visible, select:focus-visible, input:focus-visible,
+        .text-window-wrapper:focus-within .mirror-display {
+            outline: 4px solid #1b4f72;
+            outline-offset: 2px;
+        }
+
+        .copy-status {
+            text-align: center;
+            font-weight: 600;
+            min-height: 1.5em;
+        }
+
+        @media (max-width: 700px) {
+            body { padding: 8px; }
+            .container { padding: 12px; gap: 16px; box-sizing: border-box; }
+            h1 { font-size: 1.5rem; }
+            .instructions { font-size: 1rem; }
+            .mirror-display { font-size: 28px; padding: 12px; }
+            .prediction-row { grid-template-columns: repeat(2, minmax(0, 1fr)); height: auto; }
+            .predict-box { min-height: 48px; font-size: 18px; }
+            .keyboard-grid { padding: 8px; gap: 10px; }
+            .key-row-line { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px 4px; padding: 4px 0; }
+            .key { height: 56px; }
+            .key.action { font-size: 13px; }
+            .settings-bar { padding: 12px; }
+            .control-group { flex-wrap: wrap; }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { animation: none !important; transition: none !important; }
+        }
     </style>
 </head>
 <body class="mode-switch">
 
 <div class="container" id="main-app">
     <h1>Wide QWERTY Keyboard (Hybrid Access)</h1>
-    <div class="instructions" id="instruction-panel">🖱️ Step 1: Click a row track to unlock it. <br>💡 Step 2: Confirm when lit orange. Click inside the high-visibility box below to choose your cursor edit location.</div>
+    <div class="instructions" id="instruction-panel">Press your switch (Space), or click anywhere, to start. Rows light up one after another.<br>Press when your row is lit, then press again when the key you want is lit. You can also click a row. Click the text box to move the cursor.</div>
     
     <div class="text-window-wrapper">
         <div class="mirror-display" id="mirror-window"><span class="custom-caret"></span></div>
-        <textarea class="text-window" id="output-window" placeholder="TEXT APPEARS HERE..."></textarea>
+        <textarea class="text-window" id="output-window" aria-label="Your text" placeholder="TEXT APPEARS HERE..."></textarea>
     </div>
 
     <div class="prediction-row" id="prediction-container">
-        <div class="predict-box" id="pred-0" onclick="handlePredictionBoxClick(0, event)"></div>
-        <div class="predict-box" id="pred-1" onclick="handlePredictionBoxClick(1, event)"></div>
-        <div class="predict-box" id="pred-2" onclick="handlePredictionBoxClick(2, event)"></div>
-        <div class="predict-box" id="pred-3" onclick="handlePredictionBoxClick(3, event)"></div>
+        <button type="button" tabindex="-1" class="predict-box" id="pred-0" onclick="handlePredictionBoxClick(0, event)"></button>
+        <button type="button" tabindex="-1" class="predict-box" id="pred-1" onclick="handlePredictionBoxClick(1, event)"></button>
+        <button type="button" tabindex="-1" class="predict-box" id="pred-2" onclick="handlePredictionBoxClick(2, event)"></button>
+        <button type="button" tabindex="-1" class="predict-box" id="pred-3" onclick="handlePredictionBoxClick(3, event)"></button>
     </div>
 
     <div class="keyboard-grid" id="keyboard-matrix">
@@ -344,11 +388,12 @@
             <button class="btn btn-clear" onclick="clearText(event)">Clear All</button>
         </div>
     </div>
+    <div class="copy-status" id="copy-status" role="status"></div>
 </div>
 
 <script>
     let audioCtx = null;
-    let isScanningSelection = false; // Guard variable to kill double-click registration artifacts
+    let lastInputWasPointer = false;
     
     function initAudio() {
         if (!audioCtx) {
@@ -359,8 +404,8 @@
         }
     }
     
-    window.addEventListener('pointerdown', () => { initAudio(); }, { once: false });
-    window.addEventListener('keydown', () => { initAudio(); }, { once: false });
+    window.addEventListener('pointerdown', () => { lastInputWasPointer = true; initAudio(); }, { once: false });
+    window.addEventListener('keydown', () => { lastInputWasPointer = false; initAudio(); }, { once: false });
 
     function playBeep(freq, type = 'sine', duration = 0.1) {
         initAudio();
@@ -437,6 +482,7 @@
     let selectedRowIndex = -1;
     let currentKeyIndex = -1;
     let currentPredictionIndex = -1;
+    let passesWithoutChoice = 0;
     let scanIntervalId = null;
     let intervalSpeed = 1000;
     let dwellTimerId = null;
@@ -487,13 +533,14 @@
         rowDiv.onclick = function(event) {
             event.stopPropagation();
             if (operationalMode === "SWITCH") {
-                isScanningSelection = true; 
                 selectRowManually(rowIdx);
             }
         };
 
         rowArray.forEach((keyObject, keyIdx) => {
-            const keyDiv = document.createElement('div');
+            const keyDiv = document.createElement('button');
+            keyDiv.type = 'button';
+            keyDiv.tabIndex = -1; // Only Direct Manual Click uses the Tab key (see updateTabStops)
             keyDiv.className = 'key';
             if (keyObject.value.length > 1) keyDiv.classList.add('action');
             if (keyObject.span) keyDiv.classList.add(`span-${keyObject.span}`);
@@ -507,12 +554,7 @@
                 if (operationalMode === "MANUAL" || operationalMode === "DWELL") {
                     processKeyValue(keyObject.value, rowIdx, keyIdx);
                 } else if (operationalMode === "SWITCH") {
-                    if (currentScanMode === "KEY_SCANNING" && selectedRowIndex === rowIdx && currentKeyIndex === keyIdx) {
-                        isScanningSelection = true;
-                        processKeyValue(keyObject.value, rowIdx, keyIdx);
-                    } else {
-                        soundError(); 
-                    }
+                    triggerKeyboardSelection(); // A click anywhere is a switch press: it picks the lit key
                 }
             };
 
@@ -538,6 +580,16 @@
         });
         gridContainer.appendChild(rowDiv);
     });
+
+    // Keep focus where it is when an on-screen key is clicked, so Space stays the switch
+    gridContainer.addEventListener('mousedown', e => e.preventDefault());
+    document.getElementById('prediction-container').addEventListener('mousedown', e => e.preventDefault());
+
+    function updateTabStops() {
+        const usesTab = operationalMode === "MANUAL";
+        document.querySelectorAll('.key').forEach(k => k.tabIndex = usesTab && k.innerText !== "N/A" ? 0 : -1);
+        document.querySelectorAll('.predict-box').forEach(p => p.tabIndex = usesTab && p.innerText !== "" ? 0 : -1);
+    }
 
     for (let i = 0; i < 4; i++) {
         const pBox = document.getElementById(`pred-${i}`);
@@ -569,7 +621,7 @@
             document.body.classList.add("mode-switch");
             btnToggleMode.innerText = "Mode: Switch Scanning";
             document.getElementById('btn-select-switch').classList.add('active-mode-btn');
-            instructionPanel.innerHTML = "🖱️ Step 1: Click a row track to unlock it. <br>💡 Step 2: Confirm when lit orange. Click inside the high-visibility box below to choose your cursor edit location.";
+            instructionPanel.innerHTML = "Press your switch (Space), or click anywhere, to start. Rows light up one after another.<br>Press when your row is lit, then press again when the key you want is lit. You can also click a row. Click the text box to move the cursor.";
             speedControlGroup.style.display = "flex";
             dwellControlGroup.style.display = "none";
         } else if (operationalMode === "MANUAL") {
@@ -589,6 +641,7 @@
             speedControlGroup.style.display = "none";
             dwellControlGroup.style.display = "flex";
         }
+        updateTabStops();
         soundActionSelect();
     }
 
@@ -616,6 +669,7 @@
         }
 
         soundColumnSelect(); 
+        passesWithoutChoice = 0;
         currentScanMode = "KEY_SCANNING";
         selectedRowIndex = rowIdx;
         currentKeyIndex = 0;
@@ -630,22 +684,50 @@
         startTimerScanning();
     }
 
+    function startRowScanning() {
+        endScanningCycle();
+        currentScanMode = "ROW_SCANNING";
+        selectedRowIndex = 0;
+        document.getElementById('row-0').classList.add('row-scan-highlight');
+        startTimerScanning();
+    }
+
+    // After two full passes without a choice, leave a wrong row. Rows stop after five passes.
+    function countPass() {
+        passesWithoutChoice++;
+        if (currentScanMode === "ROW_SCANNING") {
+            if (passesWithoutChoice < 5) return false;
+            endScanningCycle();
+            return true;
+        }
+        if (passesWithoutChoice < 2) return false;
+        startRowScanning();
+        return true;
+    }
+
     function startTimerScanning() {
         clearInterval(scanIntervalId);
         scanIntervalId = setInterval(() => {
             removeScanHighlights();
             
-            if (currentScanMode === "KEY_SCANNING") {
+            if (currentScanMode === "ROW_SCANNING") {
+                selectedRowIndex = (selectedRowIndex + 1) % cleanSquareQwerty.length;
+                if (selectedRowIndex === 0 && countPass()) return;
+                document.getElementById(`row-${selectedRowIndex}`).classList.add('row-scan-highlight');
+            } else if (currentScanMode === "KEY_SCANNING") {
                 currentKeyIndex = (currentKeyIndex + 1) % cleanSquareQwerty[selectedRowIndex].length;
+                if (currentKeyIndex === 0 && countPass()) return;
                 highlightKeyScan(selectedRowIndex, currentKeyIndex);
             } else if (currentScanMode === "PREDICTION_SCANNING") {
                 currentPredictionIndex = (currentPredictionIndex + 1) % 4;
+                if (currentPredictionIndex === 0 && countPass()) return;
                 highlightPredictionScan(currentPredictionIndex);
             }
         }, intervalSpeed);
     }
 
     function removeScanHighlights() {
+        document.querySelectorAll('.key-row-line').forEach(r => r.classList.remove('row-scan-highlight'));
         document.querySelectorAll('.key').forEach(k => k.classList.remove('key-scan-highlight'));
         document.querySelectorAll('.predict-box').forEach(p => p.classList.remove('predict-scan-highlight'));
     }
@@ -671,29 +753,42 @@
     }
 
     // Fixed Global Window Click handling to eliminate accidental repetitive clicks
-    document.body.onclick = function() {
+    document.body.onclick = function(event) {
+        if (event.target.closest('.settings-bar')) return; // Changing a setting is not a switch press
         if (operationalMode === "SWITCH") {
             initAudio();
-            if (isScanningSelection) {
-                isScanningSelection = false; 
-                return;
-            }
             triggerKeyboardSelection();
         }
     };
 
     window.addEventListener('keydown', (e) => {
         if (operationalMode === "SWITCH" && e.code === "Space") {
-            if (document.activeElement !== outputArea) {
-                e.preventDefault(); 
-                initAudio();
-                triggerKeyboardSelection();
-            }
+            // Space is the switch everywhere, even in the text box, except on a focused button or setting
+            if (document.activeElement.closest('.settings-bar')) return;
+            e.preventDefault(); 
+            if (e.repeat) return; // Holding the switch down counts as one press
+            initAudio();
+            triggerKeyboardSelection();
         }
     });
 
+    // After a mouse click on a setting, give Space back to the switch
+    document.addEventListener('click', (e) => {
+        const button = e.target.closest('.btn');
+        if (button && e.detail > 0) button.blur();
+    }, true);
+    document.getElementById('scan-speed').addEventListener('change', (e) => {
+        if (lastInputWasPointer) e.target.blur();
+    });
+
     function triggerKeyboardSelection() {
-        if (currentScanMode === "KEY_SCANNING") {
+        if (currentScanMode === "WAITING_FOR_COLUMN") {
+            passesWithoutChoice = 0;
+            soundColumnSelect();
+            startRowScanning();
+        } else if (currentScanMode === "ROW_SCANNING") {
+            selectRowManually(selectedRowIndex);
+        } else if (currentScanMode === "KEY_SCANNING") {
             const selectedValue = cleanSquareQwerty[selectedRowIndex][currentKeyIndex].value;
             processKeyValue(selectedValue, selectedRowIndex, currentKeyIndex);
         } else if (currentScanMode === "PREDICTION_SCANNING") {
@@ -702,7 +797,7 @@
                 soundActionSelect();
                 applyPredictedWord(selectedWordBox.innerText);
             }
-            endScanningCycle();
+            continueScanning();
         }
     }
 
@@ -718,13 +813,14 @@
             }
         } else if (operationalMode === "SWITCH") {
             if (currentScanMode === "PREDICTION_SCANNING" && currentPredictionIndex === index) {
-                isScanningSelection = true;
                 const box = document.getElementById(`pred-${index}`);
                 if (box.innerText !== "") {
                     soundActionSelect();
                     applyPredictedWord(box.innerText);
-                    endScanningCycle();
+                    continueScanning();
                 }
+            } else {
+                triggerKeyboardSelection();
             }
         }
     }
@@ -732,7 +828,7 @@
     function processKeyValue(value, rowIdx, keyIdx) {
         if (value === "N/A") {
             soundError();
-            if (operationalMode === "SWITCH") endScanningCycle();
+            if (operationalMode === "SWITCH") continueScanning();
             return;
         }
 
@@ -748,6 +844,7 @@
             if (operationalMode === "SWITCH") {
                 currentScanMode = "PREDICTION_SCANNING";
                 currentPredictionIndex = 0;
+                passesWithoutChoice = 0;
                 clearVisualHighlights();
                 highlightPredictionScan(currentPredictionIndex);
                 startTimerScanning();
@@ -784,8 +881,7 @@
         } else if (value === "CLEAR") {
             outputArea.value = "";
         } else if (value === "COPY") {
-            navigator.clipboard.writeText(outputArea.value.trim());
-            alert("Text copied!");
+            copyOutputText();
         } else {
             const addedChar = value.toLowerCase();
             text = text.substring(0, startPos) + addedChar + text.substring(endPos);
@@ -795,7 +891,13 @@
 
         updateWordPredictions();
         renderTextWithCustomCaret();
-        if (operationalMode === "SWITCH") endScanningCycle();
+        if (operationalMode === "SWITCH") continueScanning();
+    }
+
+    // Start again at the rows, so one switch can write without any other input
+    function continueScanning() {
+        passesWithoutChoice = 0;
+        startRowScanning();
     }
 
     function endScanningCycle() {
@@ -820,12 +922,13 @@
             return;
         }
 
-        const filteredMatches = commonWords.filter(w => w.startsWith(currentWordStub.toLowerCase())).slice(0, 4);
+        const filteredMatches = [...new Set(commonWords)].filter(w => w.startsWith(currentWordStub.toLowerCase())).slice(0, 4);
         
         for (let i = 0; i < 4; i++) {
             const box = document.getElementById(`pred-${i}`);
             box.innerText = filteredMatches[i] ? filteredMatches[i].toUpperCase() : "";
         }
+        updateTabStops();
     }
 
     function applyPredictedWord(word) {
@@ -834,17 +937,8 @@
         const textBeforeCaret = text.substring(0, currentPos);
         const textAfterCaret = text.substring(currentPos);
         
-        const wordsArray = textBeforeCaret.length
-            ? textBeforeCaret.trim().split(/\s+/)
-            : [];
-
-        if (wordsArray.length) {
-            wordsArray.pop();
-        }
-
-        wordsArray.push(word.toLowerCase());
-        
-        const replacementBefore = wordsArray.join(" ") + " ";
+        // Replace only the word being typed; earlier line breaks and spaces stay as they were
+        const replacementBefore = textBeforeCaret.replace(/\S*\s*$/, "") + word.toLowerCase() + " ";
         outputArea.value = replacementBefore + textAfterCaret;
         outputArea.selectionStart = outputArea.selectionEnd = replacementBefore.length;
         
@@ -866,16 +960,24 @@
     function copyToClipboard(event) {
         if (event) event.stopPropagation();
         initAudio();
+        copyOutputText();
+    }
+
+    async function copyOutputText() {
+        const status = document.getElementById('copy-status');
         if (outputArea.value.trim().length === 0) {
             soundError();
+            status.innerText = "There is no text to copy yet.";
             return;
         }
-        navigator.clipboard.writeText(outputArea.value.trim()).then(() => {
+        try {
+            await navigator.clipboard.writeText(outputArea.value.trim());
             soundActionSelect();
-            alert("Text copied to clipboard!");
-        }).catch(() => {
+            status.innerText = "Text copied.";
+        } catch (e) {
             soundError();
-        });
+            status.innerText = "The browser blocked copying. Click the text box, press Ctrl+A, then Ctrl+C (Command on a Mac).";
+        }
     }
 
     function updateIntervalSpeed(val) {
